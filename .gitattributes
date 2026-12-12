@@ -1,0 +1,5 @@
+* text=auto
+*.opus binary
+*.asi binary
+*.dll binary
+*.exe binary
