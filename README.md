@@ -14,7 +14,9 @@ replaced with Mandy's voice. The model swap itself is the upstream **Mandy Love*
 
 ```
 mod/       mandy-voice.asi + ini (loader), mandy-love.asi (model swap, upstream project)
-audio/     39,885 loose .opus files in the exact vicerpf mod-tree layout
+audio/     40,426 loose .opus files in the exact vicerpf mod-tree layout
+           (39,885 converted Lucia lines + 541 silenced duplicate cutscene
+           dialogue stems, see v1.0.1 below)
 tools/     vicerpf.exe (MIT) used to check and rebuild the archives on your machine
 source/    Rust loader source, conversion/packaging scripts, docs and research notes
 ```
@@ -22,6 +24,18 @@ source/    Rust loader source, conversion/packaging scripts, docs and research n
 The repository deliberately excludes raw extracted WAVs, converted WAVs, model checkpoints,
 training data, build artifacts and game files. End users do not need Python, Rust or a voice
 model: the audio is already converted.
+
+## v1.0.1 — double-voice fix
+
+GTA VI stores cutscene dialogue twice: as per-line speech banks (which this mod replaces with
+Mandy) **and** as a continuous mixed dialogue stem (`c`) inside the 582 multichannel banks of
+`story000.cutscenes`. Vanilla plays both copies (a subtle echo); with only the per-line banks
+replaced, cutscenes played Mandy **and** the original Lucia voice one after the other.
+
+This version silences the dialogue stem of every cutscene scene that actually carries dialogue
+(541 of 582 banks; pure ambience/music scenes are untouched), so each line plays exactly once —
+the replaced per-line audio. Other characters keep their original per-line voices; scene music
+(`l`/`r`) and ambience stems (`ad`) are untouched.
 
 ## Requirements
 
@@ -56,7 +70,7 @@ The installer:
 
 1. Auto-detects the game folder (searching for `game_scarlett_master.exe` near the VODKA folder)
    and the VODKA folder.
-2. Verifies all 39,885 `.opus` files against `checksums.sha256` before doing anything else.
+2. Verifies all 40,426 `.opus` files against `checksums.sha256` before doing anything else.
 3. Validates the mod tree with `vicerpf mod check` (must report **0 errors**).
 4. Rebuilds the archives locally with `vicerpf mod pack` into `<vodka>\mods\rpf\`, showing an ASCII
    progress bar during the operation.

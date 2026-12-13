@@ -20,7 +20,7 @@ $AudioDir = Join-Path $Repo 'audio'
 $ModBinDir = Join-Path $Repo 'mod'
 $Vicerpf = Join-Path $Repo 'tools\vicerpf\vicerpf.exe'
 $Checksums = Join-Path $Repo 'checksums.sha256'
-$ExpectedCount = 39885
+$ExpectedCount = 40426
 $ArchiveRel = @('audio.rpf', 'pack\story000\story000.rpf')
 
 function Write-Log([string]$Message) {
@@ -116,7 +116,7 @@ foreach ($file in $allFiles) {
   $actual = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
   if ($actual -ne $checksumMap[$rel]) { throw "Checksum mismatch: $rel" }
 }
-Complete-Progress-Bar 'audio verified (39,885 files)'
+Complete-Progress-Bar 'audio verified (40,426 files)'
 Write-Log "Verified $ExpectedCount opus files against checksums.sha256"
 if ($VofxOnly) { Write-Log 'VofxOnly: only audio.rpf replacements will be packed' }
 
@@ -262,7 +262,16 @@ if (-not $NoHardlink) {
         Write-Log "WARNING: hardlink failed for $gamePath ($($_.Exception.Message)). Original is safe in $backupPath; loader redirect will be used."
       }
     } elseif (Test-Path -LiteralPath $gamePath) {
-      Write-Log "WARNING: $gamePath still exists and is not our hardlink; loader redirect will be used. Original is backed up at $backupPath."
+      # The game-path file is our own previous rebuild (pristine originals were moved to
+      # $Backup before packing), so it is superseded: replace it with a hardlink to the
+      # freshly built archive so both paths stay the same data.
+      try {
+        Remove-Item -LiteralPath $gamePath -Force
+        New-Item -ItemType HardLink -Path $gamePath -Target $built -Force -ErrorAction Stop | Out-Null
+        Write-Log "Re-pointed stale game archive to the new build: $gamePath"
+      } catch {
+        Write-Log "WARNING: could not re-point $gamePath ($($_.Exception.Message)); loader redirect will be used. Old copy is safe in $backupPath."
+      }
     }
   }
 } else {
