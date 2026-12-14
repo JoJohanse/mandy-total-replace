@@ -2,8 +2,9 @@
 
 ## 结果：成功
 
-- **远端 `main`**：`092489fe84bd97f10b740e926bab3c150ab34c76`（含本文件的最终提交；`git ls-remote origin main` 实测）
-- 内容提交（13 块推送的最后一个）：`0ae830a3baaa84d421608354b537a381f16cff8b`
+- **远端 `main`**：等于本地 `HEAD`，以 `git ls-remote origin main` 实测为准
+  （内容提交、即 13 块推送的最后一个为 `0ae830a3baaa84d421608354b537a381f16cff8b`；
+  其后只有追加本文档的提交，所以 main 会在本文档每次修订后前移一位）
 - **本地 `main`**：同一 commit；最终 tree `e7c1ed5247d8378a12fda4d30259c51ce5cf2f16`
   （与重建前的 v2.0.0 交付树 `backup/v2.0.0-orig` 完全一致，`git diff --stat` 为空）
 - 分支：`main`，基于 v1.0.1 `a5549d581b93b3e9b58224c38765fea2374213a4`；
@@ -50,7 +51,7 @@ E: 可用从约 8GB 恢复到 100GB 以上。`modstaging/` 成品未动（`story
 ## 核验命令
 
 ```bash
-git ls-remote origin main    # 应为 092489fe84bd97f10b740e926bab3c150ab34c76
+git ls-remote origin main    # 应等于本地 git rev-parse HEAD
 git ls-remote origin 'refs/heads/tmp-*'   # 应为空
 ```
 
