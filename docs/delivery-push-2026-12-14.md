@@ -1,30 +1,60 @@
 # 推送记录 — v2.0.0 (2026-12-14)
 
-- 本地 commit：`ce7bb125d893437023459e537a499e3a6f744164`
-  （`v2.0.0 final delivery: mandy6 full conversion, replay fix, model files via LFS`）
-- 分支：`main`（基于 v1.0.1 `a5549d581b93b3e9b58224c38765fea2374213a4`，远端 push 前无领先分叉，fetch 后 `origin/main` 与本地基线一致，未 force push）
-- 内容：86,776 files changed（48,569 `.opus` + 模型 LFS + 文档/脚本）；LFS 对象：
-  `mandy6.index`（852bd7f3ee…）、`mandy6_final.pth`（ce205cca0d…）
+## 结果：成功
 
-## push 结果
+- **远端 `main`**：`0ae830a3baaa84d421608354b537a381f16cff8b`（`git ls-remote origin main` 实测）
+- **本地 `main`**：同一 commit；最终 tree `e7c1ed5247d8378a12fda4d30259c51ce5cf2f16`
+  （与重建前的 v2.0.0 交付树 `backup/v2.0.0-orig` 完全一致，`git diff --stat` 为空）
+- 分支：`main`，基于 v1.0.1 `a5549d581b93b3e9b58224c38765fea2374213a4`；
+  **未 force push**、未覆盖他人提交（远端 v1.0.1 之后只有本次自己的提交）
+- 工作区干净；`.portwatch` 未改动（`portwatch-verify-l4lbqujcpcv2`）
 
-两次 `git push origin main` 均在客户端 600s 超时内未返回（仓库含约 955 MB loose 文件 + 223 MB LFS，
-慢速上传）；两次后 `git ls-remote origin main` 仍为 `a5549d581b93b3e9b58224c38765fea2374213a4`，
-即**推送未成功，远端仍在 v1.0.1**。未做第三次重试（按任务上限 2 次）。
+## 提交链（为什么不是一个大提交）
 
-本地状态完好：commit `ce7bb12…` 已生成，工作区干净，续推只需在网络顺畅时执行：
+单次 `git push` 上传约 500MB 时被 GitHub 以 `HTTP 408` 中断
+（`send-pack: unexpected disconnect while reading sideband packet`）。
+实测链路：代理 `127.0.0.1:7890` 单连接约 250–450 KB/s；直连约 190 KB/s 且大文件常被重置
+（`curl 55 Send failure: Connection was reset`）。2 路并发走代理可用（合计约 900 KB/s），
+但同一分支不能并发更新，且 GitHub 的 pack 协商不会复用临时分支上的对象
+（并行推 `refs/heads/tmp-*` 后，`main` 仍会重传 49,011 个对象）——因此最终采用
+**分块提交 + 逐块快进推送**，每块约 60MB，每次 2–5 分钟：
+
+| # | commit | 内容 |
+|---|---|---|
+| 0 | `f082caa1f` | 非 audio 部分：loader ini、scripts、docs、模型（LFS）、删除 v1.0.1 audio 树 |
+| 1 | `ed90a6fe` | `speech.scripted.ac` 前 6,754 条（约 124MB） |
+| 2–13 | `058b5b2d3` … `0ae830a3b` | 每块约 60MB：`speech.player`、`scripted.ac/gi/pr/su/df/mo/vx`、`script`、`cutscenes`、`syncscenes`、`restofworld` |
+
+推送脚本：`work_delivery/push_sequential.sh`，日志 `work_delivery/push-seq.log`
+（第 13 块第一次遇 `curl 55` 重置，脚本自动重试一次后成功）。
+
+## 模型文件（Git LFS）
+
+`mandy6.index` 169.5MB 超过 GitHub 单文件 100MB 限制，`gzip -9` 后仍 157.6MB，故启用 Git LFS
+（`.gitattributes` 中 `*.index` / `*.pth`）。`git lfs push origin main` 先单独完成
+（2 个对象 / 233MB），远端已有对象时秒过（`0 B/s`）。clone 后需 `git lfs pull` 取实体文件；
+游戏运行不需要模型。
+
+## 磁盘
+
+推送前的临时归档（`_step1/2/3_out`、`_genuine_game`、`_chain_game`，各约 19GB）与
+`work_stage2/story000_stage2.rpf`（约 20GB，用户授权；阶段3 文档记录完好）已删除，
+E: 可用从约 8GB 恢复到 100GB 以上。`modstaging/` 成品未动（`story000.rpf` md5 仍
+`8b611ea13390a5e219b052d05a7641a0`），运行实例归档未动。
+
+## 远端临时分支
+
+预上传用的是 `refs/heads/tmp-g*` / `tmp-h*`，全部在推送完成后删除（见下方清理命令）。
+
+## 核验命令
 
 ```bash
-cd E:/GAME/GTA6/mandy-totalReplace-delivery
-git push origin main
-git ls-remote origin main   # 应为 ce7bb125d893437023459e537a499e3a6f744164
+git ls-remote origin main    # 应为 0ae830a3baaa84d421608354b537a381f16cff8b
+git ls-remote origin 'refs/heads/tmp-*'   # 应为空
 ```
 
-推完后请把远端核验结果补进本文档。
+## 可选的后续（非必须）
 
-## 同步清理（2026-12-14）
-
-- 已删自己建的临时归档 `_step1_out/_step2_out/_step3_out`、`_step*_game`、`_genuine_game`、`_chain_game`（各约 19 GB）。
-- 已删 `work_stage2/story000_stage2.rpf`（约 20 GB，用户授权；阶段3 文档记录完好）。
-- 未动：`modstaging/` 成品（story000 md5 仍 `8b611ea1…`）、运行实例归档、loader。
-- E: 可用空间：清理前约 36 GB → 清理后约 109–111 GB。
+若希望提供一站式下载（不想让用户逐块 clone + `git lfs pull`），可在 GitHub 上建一个 Release，
+把 `story000.rpf` / `story000_restofworld.rpf` 的 SHA-256 与安装说明放进去（成品归档本身约 20GB，
+GitHub Release 单文件上限 2GB，需要分卷或外部存储）。本次未做。
