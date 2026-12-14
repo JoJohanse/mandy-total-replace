@@ -1,4 +1,4 @@
-# mandy-totalReplace — final delivery
+# mandy-totalReplace — final delivery (v2.0.0, 2026-12-14)
 
 Voice replacement mod for **GTA VI Xbox build 1.0.2.1** under **VODKA** (LARP-compatible loader).
 Lucia's dialogue lines keep their original words, timing and lip-sync; only the audio timbre is
@@ -6,46 +6,106 @@ replaced with Mandy's voice. The model swap itself is the upstream **Mandy Love*
 
 > **OFFLINE / SINGLE-PLAYER ONLY.** Do not use this mod online or with an anti-cheat-enabled build.
 >
-> **Disk space:** the installer generates about **48 GB** of rebuilt RPF archives locally
-> (`audio.rpf` ~28.5 GB and `story000.rpf` ~19.8 GB). This repository ships only the ~417 MB
-> of converted Ogg Opus files, not the full game archives.
+> **Disk space:** the installer rebuilds `pack\story000\story000.rpf` (~20.4 GB) and
+> `pack\story000_restofworld\story000_restofworld.rpf` (~198 MB) locally with vicerpf.
+> This repository ships only the loose `.opus` files (~955 MB), not the full game archives.
+>
+> **⚠️ BACK UP YOUR GAME FILES FIRST — READ THIS BEFORE INSTALLING ⚠️**
+> The installer **replaces game files** (`<game>\pack\story000\story000.rpf` and
+> `<game>\pack\story000_restofworld\story000_restofworld.rpf`) by backing up the originals and
+> hardlinking / redirecting to the rebuilt archives. **Make your own backup before running it** —
+> do not rely solely on the installer:
+>
+> ```powershell
+> # One-time backup of the two archives this mod replaces (run before install.ps1):
+> Copy-Item "<game>\pack\story000\story000.rpf" "<game>\pack\story000\story000.rpf.orig-bak" -Force
+> Copy-Item "<game>\pack\story000_restofworld\story000_restofworld.rpf" "<game>\pack\story000_restofworld\story000_restofworld.rpf.orig-bak" -Force
+> ```
+>
+> `install.ps1` also automatically backs up the originals to `<game>\mandy-voice-backup\`
+> before replacing them (step 5 below), and `uninstall.ps1` restores them from there.
+> Keep at least one pristine copy outside the game folder if you can.
+
+## What is new in v2.0.0 (2026-12-14 final)
+
+- **New voice model `mandy6`** (see `voice/models/mandy6/` below): the whole conversion was
+  redone / unified on mandy6 — **35,689 streams** differ from the genuine game
+  (stage 2: 2,717 newly converted; stage 3: 32,972 legacy mandy3/mandy5 conversions re-converted
+  with mandy6), on top of the stage-1 replay fix (**2,190 mis-slotted streams** repaired).
+  Archive diff vs genuine: **0 added / 0 removed** (per-stream replacement only).
+- **The v1.0.1 cutscene-silence scheme is removed.** The 541 silenced duplicate-dialogue stems
+  are gone; cutscene dialogue is now proper per-stream mandy6 conversion (51 streams in
+  `story000.cutscenes.rpf`, stage 2), so there is a single consistent scheme. The v1.0.1
+  double-voice problem is instead fixed by the 2,190-stream replay repair (stage 1) — see
+  `source/docs/replay-fix.md` and `source/docs/rebuild-stage1.md`.
+- **restofworld included**: 4 Lucia streams in `story000_restofworld.speech.scripted.rpf`
+  are converted; the delivery tree now also covers `pack\story000_restofworld\`.
+- **`audio.rpf` (VOFX) is no longer shipped**: the 170 VOFX + 91 streams streams were verified
+  byte-identical to genuine and are deliberately left untouched (see
+  `source/docs/rebuild-stage2.md` §5.2). v1.0.1's 936-file `audio.rpf` tree is dropped.
+- **Loader production config**: `mod/mandy-voice.ini` is the production build
+  (`capture = 0`, `log_reads = 200`, redirect + signature patches on). The shipped
+  `mandy-voice.asi` (md5 `18112bd690d297c15d3e0fa8a3b8653a`) is the currently installed build;
+  `source/loader/src/` additionally carries the later diagnostic fixes
+  (`filehook.rs` / `kernel_hook.rs`, see `source/docs/loader-diag-design.md`) which are **not**
+  in the shipped binary — rebuild from source if you need them.
+- **Model files included** for re-conversion / research (see below). Gameplay does **not**
+  need Python or the model: the audio is already converted.
+
+Verification status (see `source/docs/DELIVERY-2026-12-14.md` for the full record):
+the loose tree re-packs to the accepted final archives with **per-stream-identical audio**
+(the hard gate); the three-stage chained pack (`stage1 → stage2 → stage3` over the
+then-current base, exactly as originally built) reproduces the final archives
+**byte-for-byte** — `story000.rpf` md5 `8b611ea13390a5e219b052d05a7641a0`
+(20,393,800,384 B) and `story000_restofworld.rpf` md5 `ea00d92d8057f9dad29070ecf4a4a5f6`
+(198,375,120 B). A single-shot pack of the merged tree over a genuine base is per-stream
+identical but its container headers differ in 6,910 bank entries (vicerpf rewrites headers
+on every pack pass; the chained pack is the byte-exact path) — this does not affect what
+the game plays.
 
 ## What is in this repository
 
 ```
 mod/       mandy-voice.asi + ini (loader), mandy-love.asi (model swap, upstream project)
-audio/     40,426 loose .opus files in the exact vicerpf mod-tree layout
-           (39,885 converted Lucia lines + 541 silenced duplicate cutscene
-           dialogue stems, see v1.0.1 below)
+audio/     48,569 loose .opus files in the exact vicerpf mod-tree layout
+           (pack\story000\ 48,565 + pack\story000_restofworld\ 4)
+voice/models/mandy6/
+           mandy6_final.pth (52.6 MB) + mandy6.index (169.5 MB, via Git LFS, see below)
+           + model_info.json — for re-conversion / research only; NOT needed to play
 tools/     vicerpf.exe (MIT) used to check and rebuild the archives on your machine
 source/    Rust loader source, conversion/packaging scripts, docs and research notes
 ```
 
-The repository deliberately excludes raw extracted WAVs, converted WAVs, model checkpoints,
-training data, build artifacts and game files. End users do not need Python, Rust or a voice
-model: the audio is already converted.
+### Model files (`voice/models/mandy6/`) — optional, for creators/researchers
 
-## v1.0.1 — double-voice fix
+- `mandy6_final.pth` — mandy6 checkpoint (Applio/RVC, epoch 25 / step 1800),
+  md5 `e02a7550cf1645a3ba8f937fec625228`, recommended settings: pitch 0 / rmvpe /
+  protect 0.5 / index-rate 0.85.
+- `mandy6.index` — FAISS index (md5 `111d71a5a1342483c6ed773a9bfb6fad`). At 169.5 MB it
+  exceeds GitHub's 100 MB per-file limit (gzip only reaches ~158 MB), so it is tracked with
+  **Git LFS**. Clone with LFS to get the real file:
+  `git lfs pull` (or install [Git LFS](https://git-lfs.com/) before cloning).
+  Without LFS the file in your working tree is a small pointer text — the game itself
+  never reads it.
+- `model_info.json` — provenance / training info.
 
-GTA VI stores cutscene dialogue twice: as per-line speech banks (which this mod replaces with
-Mandy) **and** as a continuous mixed dialogue stem (`c`) inside the 582 multichannel banks of
-`story000.cutscenes`. Vanilla plays both copies (a subtle echo); with only the per-line banks
-replaced, cutscenes played Mandy **and** the original Lucia voice one after the other.
-
-This version silences the dialogue stem of every cutscene scene that actually carries dialogue
-(541 of 582 banks; pure ambience/music scenes are untouched), so each line plays exactly once —
-the replaced per-line audio. Other characters keep their original per-line voices; scene music
-(`l`/`r`) and ambience stems (`ad`) are untouched.
+**Playing the game needs none of this** — no Python, no model. The model is only for
+people who want to re-convert audio themselves. See `source/docs/mandy6-eval.md`.
 
 ## Requirements
 
 - A clean GTA VI Xbox 1.0.2.1 game folder containing `game_scarlett_master.exe`,
-  `audio.rpf` and `pack\story000\story000.rpf`.
+  `pack\story000\story000.rpf` and `pack\story000_restofworld\story000_restofworld.rpf`.
+  (`audio.rpf` is no longer touched by this version.)
 - VODKA installed next to the game folder (default: `E:\GAME\GTA6\vodka-win64`).
 - Windows PowerShell 5.1 or PowerShell 7. No administrator rights are required.
-- ~48 GB free disk space plus ~48 GB for the original archives if you want a backup kept.
+- ~21 GB free disk space for the rebuilt archives, plus room for your own backup of the
+  originals (the installer also keeps a backup in `<game>\mandy-voice-backup\`).
 
 ## Install
+
+> **Before running:** back up the game files this installer replaces — see the
+> **⚠️ BACK UP YOUR GAME FILES FIRST** box at the top of this README.
 
 Run from PowerShell in this folder:
 
@@ -59,9 +119,6 @@ Options:
 # specify paths explicitly
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Game "D:\Games\GTA6.Xbox.v1.0.2.1-CYBERLEEK" -Vodka "D:\Games\vodka-win64"
 
-# VOFX only (audio.rpf, ~14 files) for a quick first test
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -VofxOnly
-
 # validate source and installed state without packing
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -DryRun
 ```
@@ -70,14 +127,15 @@ The installer:
 
 1. Auto-detects the game folder (searching for `game_scarlett_master.exe` near the VODKA folder)
    and the VODKA folder.
-2. Verifies all 40,426 `.opus` files against `checksums.sha256` before doing anything else.
+2. Verifies all 48,569 `.opus` files against `checksums.sha256` before doing anything else.
 3. Validates the mod tree with `vicerpf mod check` (must report **0 errors**).
 4. Rebuilds the archives locally with `vicerpf mod pack` into `<vodka>\mods\rpf\`, showing an ASCII
    progress bar during the operation.
-5. Backs up original game archives to `<game>\mandy-voice-backup\` before replacing them, and
+5. **Backs up original game archives to `<game>\mandy-voice-backup\` before replacing them**, and
    links/points the game archives at the rebuilt copies (hardlink when possible, with a clear
    warning and loader redirect fallback otherwise). Existing backups and links are reused on
-   re-run; no original data is deleted.
+   re-run; no original data is deleted. (This is in addition to — not instead of — your own
+   backup; see the box at the top.)
 6. Installs `mandy-voice.asi`, `mandy-voice.ini` and `mandy-love.asi` into `<vodka>\mods\`.
 7. Verifies the rebuilt archives with `vicerpf verify` and prints their SHA-256 hashes.
 
@@ -111,7 +169,8 @@ The delivery contains a `.portwatch` marker file with this exact verify line:
 portwatch-verify-l4lbqujcpcv2
 ```
 
-`checksums.sha256` lists every binary and `.opus` file. To verify locally on Windows:
+`checksums.sha256` lists every binary and `.opus` file (including the model files; verify the
+LFS file after `git lfs pull`). To verify locally on Windows:
 
 ```powershell
 Get-Content .\checksums.sha256 | ForEach-Object {
@@ -133,7 +192,7 @@ Get-Content .\checksums.sha256 | ForEach-Object {
 - **vicerpf** (RPF9/AWC toolkit): https://github.com/0x000NULL/vicerpf — MIT, see
   `tools/vicerpf/LICENSE` and `THIRD_PARTY_NOTICES.md`.
 - **Applio / RVC**: https://github.com/IAHispano/Applio — used to create the converted audio;
-  not bundled here.
+  the mandy6 model files in `voice/models/mandy6/` are included for research/re-conversion.
 
 The voice conversion is derived from in-game dialogue; no new voice recordings were made. This is
 a fan modification and is not affiliated with Rockstar Games or Take-Two Interactive.

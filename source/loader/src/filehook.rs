@@ -523,6 +523,24 @@ fn note_open(handle: *mut c_void, path: &str, rebuilt: bool) {
     }
 }
 
+/// Registers a handle opened through the kernel32 detour (LARP HLE / DirectStorage resolve
+/// kernel32!CreateFileW by address, bypassing the game's IAT, so note_open never sees those
+/// opens and note_read silently drops every read on them).
+///
+/// Deliberately log-free: crate::log opens the log file through CreateFileW, which would
+/// re-enter the detour from inside itself. The worker thread surfaces the counters instead.
+/// `rebuilt` is true only when the detour itself sent the open to the rebuilt copy.
+///
+/// Safe to call when the same handle was already registered through the IAT thunks: insert
+/// just overwrites with the same path/flags the detour saw.
+pub(crate) fn note_open_detour(handle: *mut c_void, title_path: &str, rebuilt: bool) {
+    let lower = title_path.to_ascii_lowercase();
+    let audio = is_audio_path(&lower);
+    let mut guard = FILES.lock().unwrap_or_else(|e| e.into_inner());
+    let map = guard.get_or_insert_with(HashMap::new);
+    map.insert(handle as usize, Open { path: title_path.to_string(), audio, rebuilt, pos: 0, logged: 0 });
+}
+
 /// Reads the current tracked position of a handle (0 when the handle is unknown).
 fn position_of(handle: *mut c_void) -> u64 {
     let guard = FILES.lock().unwrap_or_else(|e| e.into_inner());
@@ -570,9 +588,42 @@ fn note_read(handle: *mut c_void, pos: u64, got: u32, buf: *mut c_void) {
             "file hook: read {path} at {pos:#x} +{got:#x} (caller game+{caller:#x})"
         ));
     }
-    if crate::ini::capture_dump() {
+    if crate::ini::capture_dump() && path_is_story000(&path) && in_speech(pos) {
         capture_dump(pos, got, buf);
     }
+}
+
+fn path_is_story000(path: &str) -> bool {
+    // ASCII case-insensitive, separators may be \ or /. Cheap byte scan: this runs on every
+    // read, but the names are short and reads of rebuilt archives are already the hot path.
+    let b = path.as_bytes();
+    let pat = b"story000.rpf";
+    if b.len() < pat.len() {
+        return false;
+    }
+    let eq = |x: u8, y: u8| x.eq_ignore_ascii_case(&y);
+    b.windows(pat.len()).any(|w| w.iter().zip(pat.iter()).all(|(&a, &c)| eq(a, c)))
+}
+
+/// Absolute (offset, stored size) ranges of the speech containers inside the rebuilt
+/// story000.rpf, from work_replay/story000_entries.jsonl (the physical file offsets in the
+/// rebuilt archive match the game's). Verified 2026-12-14 against that index; update here
+/// if the archive layout ever changes.
+const SPEECH_RANGES: &[(u64, u64)] = &[
+    (0x0002F0967000, 0x08B3D6970), // story000.speech.scripted.ac
+    (0x00037BD3E000, 0x0A05DACD0), // story000.speech.player
+    (0x00041F7C0000, 0x0522F22F0), // story000.speech.scripted.gi
+    (0x000471AB4000, 0x00CB4A4C0), // story000.speech.scripted.su
+    (0x00047E5FF000, 0x012CB0790), // story000.speech.scripted.df
+    (0x0004912B0000, 0x00D4B4250), // story000.speech.scripted.mo
+    (0x000276B20000, 0x00DD7F1F0), // story000.speech.scripted.pr
+    (0x0002848A0000, 0x00904E7B0), // story000.speech.scripted.vx
+    (0x00011C1E8000, 0x0002EC880), // story000.speech.vofx
+    (0x00041C320000, 0x003491310), // story000.script (the banks' copy source side)
+];
+
+fn in_speech(pos: u64) -> bool {
+    SPEECH_RANGES.iter().any(|&(o, n)| pos >= o && pos < o.wrapping_add(n))
 }
 
 fn caller_rva() -> u64 {
@@ -746,15 +797,31 @@ unsafe extern "system" fn read_file(
         return 0;
     }
     let f: ReadFileFn = unsafe { std::mem::transmute(orig) };
-    let pos = position_of(handle);
+    // For an overlapped read the file pointer does NOT say where the bytes came from: the
+    // caller put the offset in OVERLAPPED.Offset/OffsetHigh (the first two fields) and the
+    // read may be issued from any file position. Note that offset, and leave the tracked
+    // pointer alone. OVERLAPPED sits two u32s before OffsetHigh; read both raw because the
+    // full struct type is not available on the GNU target this crate builds for.
+    let overlapped_pos = if overlapped.is_null() {
+        None
+    } else {
+        // SAFETY: a caller-supplied OVERLAPPED we are about to hand to the original read.
+        let lo = unsafe { std::ptr::read_unaligned(overlapped as *const u32) };
+        let hi = unsafe { std::ptr::read_unaligned((overlapped as *const u8).add(4) as *const u32) };
+        Some((u64::from(hi) << 32) | u64::from(lo))
+    };
+    // The tracked file pointer before the call: note_read will set o.pos to pos+got, which
+    // for a synchronous read IS the new pointer, but for an overlapped read must not be.
+    let tracked_before = position_of(handle);
+    let pos = overlapped_pos.unwrap_or(tracked_before);
     let ok = unsafe { f(handle, buf, len, read, overlapped) };
     if ok != 0 && !read.is_null() {
         let got = unsafe { *read };
-        if !overlapped.is_null() {
-            // An overlapped read does not advance the file pointer; our simple model would drift.
-            note_seek(handle, pos);
-        }
         note_read(handle, pos, got, buf);
+        if overlapped_pos.is_some() {
+            // Return the tracked pointer to what it was: an overlapped read does not move it.
+            note_seek(handle, tracked_before);
+        }
     }
     ok
 }

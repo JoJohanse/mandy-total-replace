@@ -43,8 +43,8 @@ function Remove-IfHardlinkTo([string]$Path, [string]$Target) {
   Write-Host "Left untouched (not our hardlink): $Path"
 }
 
-# Archives that may have been backed up / linked.
-$archives = @('audio.rpf', 'pack\story000\story000.rpf')
+# Archives that may have been backed up / linked. (v1 installs may also list audio.rpf in state.)
+$archives = @('pack\story000\story000.rpf', 'pack\story000_restofworld\story000_restofworld.rpf')
 if ($state.ContainsKey('archives')) { $archives = @($state['archives']) }
 
 foreach ($rel in $archives) {
@@ -87,7 +87,7 @@ foreach ($name in @('mandy-voice.asi', 'mandy-voice.ini', 'mandy-love.asi')) {
 }
 
 # Remove now-empty rpf directories only.
-foreach ($dir in @((Join-Path $Rpf 'pack\story000'), (Join-Path $Rpf 'pack'), $Rpf)) {
+foreach ($dir in @((Join-Path $Rpf 'pack\story000'), (Join-Path $Rpf 'pack\story000_restofworld'), (Join-Path $Rpf 'pack'), $Rpf)) {
   if (Test-Path -LiteralPath $dir) {
     $remaining = @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)
     if ($remaining.Count -eq 0) { Remove-Item -LiteralPath $dir -Force; Write-Host "Removed empty directory: $dir" }

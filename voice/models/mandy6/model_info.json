@@ -1,0 +1,22 @@
+{
+    "model": "mandy6",
+    "built": "2026-12-14",
+    "variants": {
+        "mandy6_final.pth": {
+            "source_ckpt": "tools/applio/logs/mandy6b/mandy6b_25e_1800s.pth (epoch 25 / step 1800)",
+            "dataset": "voice/datasets/mandy6b/raw — 375 slices / 18.69 min, speaker-margin >= 0.02 filter of the 30.12 min corpus",
+            "index": "mandy6.index",
+            "recommended": "protect 0.5 / index-rate 0.85 / pitch 0 / rmvpe / 40 kHz"
+        },
+        "mandy6_corpus30_e65.pth": {
+            "source_ckpt": "tools/applio/logs/mandy6/mandy6_65e_7670s.pth (epoch 65 / step 7670)",
+            "dataset": "voice/datasets/mandy5b/raw — 644 slices / 30.12 min (full #15 corpus)",
+            "index": "mandy6_corpus30.index",
+            "recommended": "protect 0.5 / index-rate 0.5 / pitch 0 / rmvpe / 40 kHz"
+        }
+    },
+    "total_dataset_duration": "00:18:41",
+    "total_seconds": 1121.241975,
+    "embedder_model": "contentvec",
+    "speakers_id": 1
+}

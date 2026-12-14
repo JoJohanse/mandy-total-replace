@@ -6,7 +6,6 @@
 param(
   [string]$Vodka,
   [string]$Game,
-  [switch]$VofxOnly,      # check/pack only audio.rpf (14 replacement files)
   [switch]$DryRun,        # validate source and state, do not pack or install
   [switch]$NoHardlink     # skip game-folder hardlinks and rely on the loader redirect
 )
@@ -20,8 +19,8 @@ $AudioDir = Join-Path $Repo 'audio'
 $ModBinDir = Join-Path $Repo 'mod'
 $Vicerpf = Join-Path $Repo 'tools\vicerpf\vicerpf.exe'
 $Checksums = Join-Path $Repo 'checksums.sha256'
-$ExpectedCount = 40426
-$ArchiveRel = @('audio.rpf', 'pack\story000\story000.rpf')
+$ExpectedCount = 48569
+$ArchiveRel = @('pack\story000\story000.rpf', 'pack\story000_restofworld\story000_restofworld.rpf')
 
 function Write-Log([string]$Message) {
   $line = '[{0}] {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Message
@@ -90,6 +89,11 @@ Write-Log "Game: $GameResolved"
 Write-Log "VODKA: $VodkaResolved"
 Write-Log "Backup: $Backup"
 Write-Log "Built archives target: $Rpf"
+Write-Host ''
+Write-Host '*** BACKUP WARNING *** This installer replaces <game>\pack\story000\story000.rpf and' -ForegroundColor Yellow
+Write-Host '    <game>\pack\story000_restofworld\story000_restofworld.rpf. Originals are backed up to' -ForegroundColor Yellow
+Write-Host "    $Backup before replacement. Please also keep your own backup (see README.md). ***" -ForegroundColor Yellow
+Write-Host ''
 
 foreach ($p in @($AudioDir, $ModBinDir, $Vicerpf, $Checksums, $Exe)) {
   if (-not (Test-Path -LiteralPath $p)) { throw "Missing required path: $p" }
@@ -116,9 +120,8 @@ foreach ($file in $allFiles) {
   $actual = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
   if ($actual -ne $checksumMap[$rel]) { throw "Checksum mismatch: $rel" }
 }
-Complete-Progress-Bar 'audio verified (40,426 files)'
+Complete-Progress-Bar "audio verified ($ExpectedCount files)"
 Write-Log "Verified $ExpectedCount opus files against checksums.sha256"
-if ($VofxOnly) { Write-Log 'VofxOnly: only audio.rpf replacements will be packed' }
 
 # -- Stage 2: validate tree with vicerpf --------------------------------------------------------
 Write-Progress-Bar 31 'vicerpf mod check'
@@ -165,7 +168,6 @@ function Backup-Original([string]$GamePath, [string]$Rel) {
 
 $archiveJobs = @()
 foreach ($rel in $ArchiveRel) {
-  if ($VofxOnly -and $rel -ne 'audio.rpf') { continue }
   $gamePath = Join-Path $GameResolved $rel
   Backup-Original $gamePath $rel | Out-Null
   $archiveJobs += $rel
@@ -174,7 +176,7 @@ foreach ($rel in $ArchiveRel) {
 # -- Stage 4: pack archives locally into staging -------------------------------------------------
 # vicerpf writes into the staging folder. Run it in a background job so the bar can report
 # real output sizes while the long rebuild is in progress.
-$expectedApprox = @{ 'audio.rpf' = 28.5GB; 'pack\story000\story000.rpf' = 19.8GB }
+$expectedApprox = @{ 'pack\story000\story000.rpf' = 20.4GB; 'pack\story000_restofworld\story000_restofworld.rpf' = 0.2GB }
 $totalExpected = 0L
 foreach ($rel in $archiveJobs) { $totalExpected += [int64]$expectedApprox[$rel] }
 $packLog = Join-Path $Repo 'pack.log'
@@ -184,7 +186,7 @@ $packJob = Start-Job -ScriptBlock {
   exit $LASTEXITCODE
 } -ArgumentList $Vicerpf, $Exe, $GameResolved, $AudioDir, $StageDir, $packLog
 
-Write-Progress-Bar 35 'packing audio.rpf'
+Write-Progress-Bar 35 'packing story000.rpf'
 $tick = 0
 while ($packJob.State -eq 'Running') {
   $total = 0L
@@ -193,7 +195,7 @@ while ($packJob.State -eq 'Running') {
     if (Test-Path -LiteralPath $p) { $total += (Get-Item -LiteralPath $p).Length }
   }
   $pct = [int](35 + 50 * [Math]::Min(1.0, ($total / [double]$totalExpected)))
-  Write-Progress-Bar $pct 'packing audio.rpf / story000.rpf'
+  Write-Progress-Bar $pct 'packing story000.rpf / story000_restofworld.rpf'
   $tick++
   if ($tick -eq 1 -or ($tick % 60) -eq 0) { Write-Log "Packing in progress ($pct%)" }
   Start-Sleep -Milliseconds 500

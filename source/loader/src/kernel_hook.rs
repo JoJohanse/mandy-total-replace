@@ -179,13 +179,26 @@ unsafe extern "system" fn detour(
     // Diagnostics are counters only: crate::log() opens the log file via CreateFileW, which would
     // recurse into this detour and deadlock. The worker thread prints these counts instead.
     OPENS_SEEN.fetch_add(1, Relaxed);
+    // Capture bookkeeping: handles opened through this detour never pass the game's IAT
+    // thunks, so they never enter the FILES table and every read on them is dropped by
+    // note_read. Register them (log-free) so reads are observable at all. Only while a
+    // capture switch is on: with both off this detour behaves exactly as before.
+    let track = crate::ini::capture() || crate::ini::capture_dump();
     let Some(mod_path) = mod_path else {
-        return unsafe { original(name, access, share, sa, disp, flags, tmpl) };
+        let h = unsafe { original(name, access, share, sa, disp, flags, tmpl) };
+        if track && !h.is_null() && h != !0usize as *mut c_void {
+            crate::filehook::note_open_detour(h, &host_path, false);
+        }
+        return h;
     };
     let wide = wide_path(&mod_path);
     let redirected_share = share | FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     REDIRECTS.fetch_add(1, Relaxed);
-    unsafe { original(wide.as_ptr(), access, redirected_share, sa, disp, flags, tmpl) }
+    let h = unsafe { original(wide.as_ptr(), access, redirected_share, sa, disp, flags, tmpl) };
+    if track && !h.is_null() && h != !0usize as *mut c_void {
+        crate::filehook::note_open_detour(h, &host_path, true);
+    }
+    h
 }
 
 /// The key in MODS is title-relative (`\pack\story000\story000.rpf`); HLE passes a translated
