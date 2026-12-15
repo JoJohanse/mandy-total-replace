@@ -9,7 +9,7 @@ GitHub 自动生成的 “Full Changelog” 一行，且没有任何资产。本
   - html_url：https://github.com/JoJohanse/mandy-total-replace/releases/tag/v2.0.0
   - created_at 2026-12-14T14:54:47Z，published_at 2026-12-14T15:01:23Z
 - **tag `v2.0.0`**：轻量 tag → commit `3d9a033eca60f95ed206faf4037dbae4139fa3a9`
-  （= 远端 `main` HEAD，与本地 `HEAD` 一致）
+  （核验时 = 远端 `main` HEAD，与本地 `HEAD` 一致；本文档的提交使 `main` 在其后前移，tag 不动）
 - **说明（body）**：中文 + 英文，包含 v2.0.0 变更摘要（mandy6 全量转换 35,689 条流、
   修复 2,190 条重放错位流、移除 v1.0.1 的 541 个 cutscene 静音 stem 旧方案、
   `mandy6_final.pth` timbre 0.9442 vs 旧 baseline）、醒目备份警告与可复制 PowerShell
