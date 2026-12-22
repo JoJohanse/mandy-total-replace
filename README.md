@@ -120,12 +120,21 @@ people who want to re-convert audio themselves. See `source/docs/mandy6-eval.md`
 - ~21 GB free disk space for the rebuilt archives, plus room for your own backup of the
   originals (the installer also keeps a backup in `<game>\mandy-voice-backup\`).
 
+## Download
+
+Ready-to-run packages are on the [v2.0.1 Release page](https://github.com/JoJohanse/mandy-total-replace/releases/tag/v2.0.1) — no `git clone` required:
+
+- **`mandy-voice-only-2.0.1.zip`** — **recommended**. Voice replacement only: installs `mandy-voice.asi` + `mandy-voice.ini`. No model swap and no save-file dependency.
+- **`mandy-total-2.0.1.zip`** — the voice replacement **plus** the Mandy Love model swap (`mandy-love.asi`). Read the save-safety steps in [Uninstall](#uninstall) before using it: a save made with the model swap active can break if the swap is later removed.
+
+Unzip either one and run `install.ps1` from the extracted folder — it sits at the root, with no nested directories. Cloning this repository instead is still fully supported; from that point on the steps are identical.
+
 ## Install
 
 > **Before running:** back up the game files this installer replaces — see the
 > **⚠️ BACK UP YOUR GAME FILES FIRST** box at the top of this README.
 
-Run from PowerShell in this folder. **Pass both paths explicitly** (replace with your own):
+Installing from a Release zip and from a `git clone` use the **same command** below — the zip simply ships `install.ps1` at its root, just like a clone. Run it from PowerShell in that folder. **Pass both paths explicitly** (replace with your own):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Game "D:\Games\GTA6.Xbox.v1.0.2.1-CYBERLEEK" -Vodka "D:\Games\vodka-win64"
