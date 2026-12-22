@@ -8,23 +8,100 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $Repo = Split-Path -Parent $MyInvocation.MyCommand.Path
-if (-not $Vodka) { $Vodka = 'E:\GAME\GTA6\vodka-win64' }
-if (-not (Test-Path -LiteralPath $Vodka)) { throw "VODKA folder not found: $Vodka (pass -Vodka)" }
-$VodkaResolved = (Resolve-Path -LiteralPath $Vodka).Path
+# Same resolution rule as install.ps1: no hard-coded drive letter. Detect near this
+# repository, then ask the user if detection fails.
+function Read-Path([string]$Prompt, [string]$RequiredChild) {
+  while ($true) {
+    $answer = (Read-Host $Prompt).Trim().Trim('"')
+    if (-not $answer) { Write-Host 'Empty input, try again.'; continue }
+    if (-not (Test-Path -LiteralPath $answer)) { Write-Host "Path not found: $answer"; continue }
+    if ($RequiredChild -and -not (Test-Path -LiteralPath (Join-Path $answer $RequiredChild))) {
+      Write-Host "Missing $RequiredChild in $answer"; continue
+    }
+    return (Resolve-Path -LiteralPath $answer).Path
+  }
+}
 
+# Remember whether -Vodka was explicitly supplied: an explicit path must win over state.vodka.
+$vodkaWasExplicit = [bool]$Vodka
+if (-not $Vodka) {
+  $repoParent = Split-Path -Parent $Repo
+  foreach ($candidate in @((Join-Path $repoParent 'vodka-win64'), (Join-Path $Repo 'vodka-win64'))) {
+    if ((Test-Path -LiteralPath $candidate) -and (Test-Path -LiteralPath (Join-Path $candidate 'mods'))) {
+      $Vodka = $candidate
+      break
+    }
+  }
+}
+if (-not $Vodka -or -not (Test-Path -LiteralPath $Vodka)) {
+  if ($Vodka) { Write-Host "VODKA folder not found: $Vodka" -ForegroundColor Yellow }
+  $Vodka = Read-Path 'Enter the VODKA folder path (e.g. ...\vodka-win64)' 'mods'
+}
+$VodkaResolved = (Resolve-Path -LiteralPath $Vodka).Path
 $Mods = Join-Path $VodkaResolved 'mods'
 $statePath = Join-Path $Mods 'mandy-voice-install-state.json'
-$state = @{}
+
+# ConvertFrom-Json -AsHashtable does not exist on Windows PowerShell 5.1. Use a
+# PSCustomObject everywhere (5.1 + 7); read keys via .PSObject.Properties['name'].
+$state = [pscustomobject]@{}
 if (Test-Path -LiteralPath $statePath) {
-  try { $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json -AsHashtable } catch { $state = @{} }
+  try {
+    $parsed = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+    if ($parsed) { $state = $parsed }
+  } catch { }
 }
-if (-not $Game -and $state.ContainsKey('game')) { $Game = $state['game'] }
+# An explicit -Vodka wins; only fall back to the path recorded by install.ps1
+# (valid and different) when the user did not specify one on the command line.
+$vodkaProp = $state.PSObject.Properties['vodka']
+if (-not $vodkaWasExplicit -and $vodkaProp -and $vodkaProp.Value -and (Test-Path -LiteralPath $vodkaProp.Value)) {
+  $recordedVodka = (Resolve-Path -LiteralPath $vodkaProp.Value).Path
+  if ($recordedVodka -ne $VodkaResolved) {
+    $VodkaResolved = $recordedVodka
+    $Mods = Join-Path $VodkaResolved 'mods'
+    $statePath = Join-Path $Mods 'mandy-voice-install-state.json'
+    if (Test-Path -LiteralPath $statePath) {
+      try {
+        $parsed = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+        if ($parsed) { $state = $parsed }
+      } catch { }
+    }
+  }
+}
+
+# Voice-only installs have no model swap to warn about. Older installs have no 'mode' key
+# but always installed mandy-love.asi, so treat those as model-swap installs (conservative).
+$modeProp = $state.PSObject.Properties['mode']
+$installMode = if ($modeProp) { [string]$modeProp.Value } else { 'withModelSwap' }
+$hasModelSwap = ($installMode -ne 'voiceOnly')
+if ($hasModelSwap) {
+  Write-Host ''
+  Write-Host '*** MANDY LOVE: SAVE SAFETY BEFORE UNINSTALL ***' -ForegroundColor Yellow
+  Write-Host 'Removing mandy-love.asi while a save was made with the model swap active can break' -ForegroundColor Yellow
+  Write-Host 'that save (Lucia body becomes invisible). In game, do this first:' -ForegroundColor Yellow
+  Write-Host '  1. Set the Mandy Love mod to OFF in its in-game menu.' -ForegroundColor Yellow
+  Write-Host '  2. Save the game.' -ForegroundColor Yellow
+  Write-Host '  3. Load that save once.' -ForegroundColor Yellow
+  Write-Host '  4. Play once as Lucia and once as Jason, then save and exit.' -ForegroundColor Yellow
+  Write-Host 'Only then is it safe to remove the model swap.' -ForegroundColor Yellow
+  $confirm = Read-Host 'Have you completed all four steps? Type YES to continue, anything else to abort'
+  if ($confirm -ne 'YES') {
+    Write-Host 'Aborted. Nothing was changed.'
+    return
+  }
+}
+if (-not $Game) {
+  $gameProp = $state.PSObject.Properties['game']
+  if ($gameProp -and $gameProp.Value -and (Test-Path -LiteralPath $gameProp.Value)) { $Game = $gameProp.Value }
+}
 if (-not $Game) {
   $parent = Split-Path -Parent $VodkaResolved
   $exe = Get-ChildItem -LiteralPath $parent -Filter 'game_scarlett_master.exe' -File -Recurse -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 1
-  if ($exe) { $Game = $exe.DirectoryName } else { throw "Game folder not found; pass -Game." }
+  if ($exe) { $Game = $exe.DirectoryName }
 }
-if (-not (Test-Path -LiteralPath $Game)) { throw "Game folder not found: $Game" }
+if (-not $Game -or -not (Test-Path -LiteralPath $Game)) {
+  if ($Game) { Write-Host "Game folder not found: $Game" -ForegroundColor Yellow }
+  $Game = Read-Path 'Enter the game folder path' ''
+}
 $GameResolved = (Resolve-Path -LiteralPath $Game).Path
 $Rpf = Join-Path $Mods 'rpf'
 $Backup = Join-Path $GameResolved 'mandy-voice-backup'
@@ -45,7 +122,8 @@ function Remove-IfHardlinkTo([string]$Path, [string]$Target) {
 
 # Archives that may have been backed up / linked. (v1 installs may also list audio.rpf in state.)
 $archives = @('pack\story000\story000.rpf', 'pack\story000_restofworld\story000_restofworld.rpf')
-if ($state.ContainsKey('archives')) { $archives = @($state['archives']) }
+$archivesProp = $state.PSObject.Properties['archives']
+if ($archivesProp) { $archives = @($archivesProp.Value) }
 
 foreach ($rel in $archives) {
   $built = Join-Path $Rpf $rel
@@ -70,6 +148,11 @@ foreach ($rel in $archives) {
 
 # Remove only the mod's own files. Logs and unrelated mods are left in place.
 foreach ($name in @('mandy-voice.asi', 'mandy-voice.ini', 'mandy-love.asi')) {
+  if ($name -eq 'mandy-love.asi' -and -not $hasModelSwap) {
+    $keepLove = Join-Path $Mods $name
+    if (Test-Path -LiteralPath $keepLove) { Write-Host "Left untouched (voice-only install, no save-risk warning needed): $keepLove" }
+    continue
+  }
   $p = Join-Path $Mods $name
   if (Test-Path -LiteralPath $p) {
     $src = Join-Path (Join-Path $Repo 'mod') $name
@@ -84,6 +167,25 @@ foreach ($name in @('mandy-voice.asi', 'mandy-voice.ini', 'mandy-love.asi')) {
       Write-Host "Left untouched (different file): $p"
     }
   }
+}
+
+# Mandy Love's runtime config/log are only safe to delete after the save-safety steps
+# above were confirmed. Voice-only installs leave them alone and say so explicitly.
+if ($hasModelSwap) {
+  foreach ($name in @('protagonist-swap.ini', 'protagonist-swap.log')) {
+    $p = Join-Path $Mods $name
+    if (Test-Path -LiteralPath $p) {
+      Remove-Item -LiteralPath $p -Force
+      Write-Host "Removed: $p"
+    }
+  }
+} else {
+  $kept = @()
+  foreach ($name in @('protagonist-swap.ini', 'protagonist-swap.log')) {
+    $p = Join-Path $Mods $name
+    if (Test-Path -LiteralPath $p) { $kept += $p }
+  }
+  if ($kept.Count -gt 0) { Write-Host ("Left in place: " + ($kept -join ', ')) }
 }
 
 # Remove now-empty rpf directories only.
