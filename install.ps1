@@ -7,7 +7,8 @@ param(
   [string]$Vodka,
   [string]$Game,
   [switch]$DryRun,        # validate source and state, do not pack or install
-  [switch]$NoHardlink     # skip game-folder hardlinks and rely on the loader redirect
+  [switch]$NoHardlink,    # skip game-folder hardlinks and rely on the loader redirect
+  [switch]$WithModelSwap  # also install mandy-love.asi (default: voice only)
 )
 
 $ErrorActionPreference = 'Stop'
@@ -24,7 +25,18 @@ $ArchiveRel = @('pack\story000\story000.rpf', 'pack\story000_restofworld\story00
 
 function Write-Log([string]$Message) {
   $line = '[{0}] {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Message
-  Add-Content -LiteralPath $Log -Value $line -Encoding UTF8
+  # install.log can be held briefly by an editor or antivirus; retry before giving up.
+  $attempt = 0
+  while ($true) {
+    $attempt++
+    try {
+      Add-Content -LiteralPath $Log -Value $line -Encoding UTF8 -ErrorAction Stop
+      break
+    } catch {
+      if ($attempt -ge 5) { throw }
+      Start-Sleep -Milliseconds 100
+    }
+  }
   Write-Host $line
 }
 
@@ -60,7 +72,6 @@ function Resolve-Game([string]$Start, [string]$VodkaPath) {
   }
   $roots = @()
   if ($VodkaPath) { $roots += (Split-Path -Parent $VodkaPath) }
-  $roots += @('E:\GAME\GTA6', 'D:\Games', 'C:\Games')
   foreach ($root in ($roots | Select-Object -Unique)) {
     if (-not (Test-Path -LiteralPath $root)) { continue }
     $exe = Get-ChildItem -LiteralPath $root -Filter 'game_scarlett_master.exe' -File -Recurse -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -69,13 +80,38 @@ function Resolve-Game([string]$Start, [string]$VodkaPath) {
   return $null
 }
 
-# Resolve VODKA first, then the game.
-if (-not $Vodka) { $Vodka = 'E:\GAME\GTA6\vodka-win64' }
-if (-not (Test-Path -LiteralPath $Vodka)) { throw "VODKA folder not found: $Vodka (pass -Vodka)" }
+# Resolve VODKA first, then the game. Never hard-code a drive letter: detect near this
+# repository, and ask the user interactively if detection fails.
+function Read-Path([string]$Prompt, [string]$RequiredChild) {
+  while ($true) {
+    $answer = (Read-Host $Prompt).Trim().Trim('"')
+    if (-not $answer) { Write-Host 'Empty input, try again.'; continue }
+    if (-not (Test-Path -LiteralPath $answer)) { Write-Host "Path not found: $answer"; continue }
+    if ($RequiredChild -and -not (Test-Path -LiteralPath (Join-Path $answer $RequiredChild))) {
+      Write-Host "Missing $RequiredChild in $answer"; continue
+    }
+    return (Resolve-Path -LiteralPath $answer).Path
+  }
+}
+
+if (-not $Vodka) {
+  $repoParent = Split-Path -Parent $Repo
+  foreach ($candidate in @((Join-Path $repoParent 'vodka-win64'), (Join-Path $Repo 'vodka-win64'))) {
+    if ((Test-Path -LiteralPath $candidate) -and (Test-Path -LiteralPath (Join-Path $candidate 'mods'))) {
+      $Vodka = $candidate
+      break
+    }
+  }
+}
+if (-not $Vodka -or -not (Test-Path -LiteralPath $Vodka)) {
+  if ($Vodka) { Write-Host "VODKA folder not found: $Vodka" -ForegroundColor Yellow }
+  $Vodka = Read-Path 'Enter the VODKA folder path (e.g. ...\vodka-win64)' 'mods'
+}
 $VodkaResolved = (Resolve-Path -LiteralPath $Vodka).Path
 if (-not $Game) { $Game = Resolve-Game '' $VodkaResolved }
 if (-not $Game -or -not (Test-Path -LiteralPath (Join-Path $Game 'game_scarlett_master.exe'))) {
-  throw "Game folder not found (looking for game_scarlett_master.exe). Pass -Game."
+  if ($Game) { Write-Host "Game folder not found (missing game_scarlett_master.exe): $Game" -ForegroundColor Yellow }
+  $Game = Read-Path 'Enter the game folder path (containing game_scarlett_master.exe)' 'game_scarlett_master.exe'
 }
 $GameResolved = (Resolve-Path -LiteralPath $Game).Path
 $Exe = Join-Path $GameResolved 'game_scarlett_master.exe'
@@ -84,6 +120,8 @@ $Rpf = Join-Path $Mods 'rpf'
 $Backup = Join-Path $GameResolved 'mandy-voice-backup'
 $Marker = Join-Path $Mods 'mandy-voice-install-state.json'
 $StageDir = Join-Path $Rpf 'mandy-voice-stage'
+$installMode = if ($WithModelSwap) { 'withModelSwap' } else { 'voiceOnly' }
+Write-Log "Mode: $installMode"
 Write-Log "Repo: $Repo"
 Write-Log "Game: $GameResolved"
 Write-Log "VODKA: $VodkaResolved"
@@ -125,8 +163,17 @@ Write-Log "Verified $ExpectedCount opus files against checksums.sha256"
 
 # -- Stage 2: validate tree with vicerpf --------------------------------------------------------
 Write-Progress-Bar 31 'vicerpf mod check'
-& $Vicerpf --exe $Exe mod check $GameResolved $AudioDir 2>&1 | ForEach-Object { Write-Log "vicerpf check: $_" }
-if ($LASTEXITCODE -ne 0) { throw "vicerpf mod check failed (exit $LASTEXITCODE)" }
+# Native stderr warnings become ErrorRecords in PowerShell 5.1; with $ErrorActionPreference
+# = 'Stop' they would abort the install. Ignore them here and trust $LASTEXITCODE instead.
+$prevEAP = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+try {
+  & $Vicerpf --exe $Exe mod check $GameResolved $AudioDir 2>&1 | ForEach-Object { Write-Log "vicerpf check: $_" }
+  $checkExit = $LASTEXITCODE
+} finally {
+  $ErrorActionPreference = $prevEAP
+}
+if ($checkExit -ne 0) { throw "vicerpf mod check failed (exit $checkExit)" }
 Write-Log 'vicerpf mod check: 0 errors'
 
 if ($DryRun) {
@@ -142,9 +189,14 @@ New-Item -ItemType Directory -Force -Path $Mods, $Rpf, $Backup | Out-Null
 if (Test-Path -LiteralPath $StageDir) { Remove-Item -LiteralPath $StageDir -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 
-$state = @{}
+# ConvertFrom-Json -AsHashtable does not exist on Windows PowerShell 5.1. Use a
+# PSCustomObject everywhere (5.1 + 7) and guard against an empty/invalid state file.
+$state = [pscustomobject]@{}
 if (Test-Path -LiteralPath $Marker) {
-  try { $state = Get-Content -LiteralPath $Marker -Raw | ConvertFrom-Json -AsHashtable } catch { $state = @{} }
+  try {
+    $parsed = Get-Content -LiteralPath $Marker -Raw | ConvertFrom-Json
+    if ($parsed) { $state = $parsed }
+  } catch { }
 }
 
 function Backup-Original([string]$GamePath, [string]$Rel) {
@@ -166,12 +218,10 @@ function Backup-Original([string]$GamePath, [string]$Rel) {
   return $backupPath
 }
 
-$archiveJobs = @()
-foreach ($rel in $ArchiveRel) {
-  $gamePath = Join-Path $GameResolved $rel
-  Backup-Original $gamePath $rel | Out-Null
-  $archiveJobs += $rel
-}
+# Do NOT back up / move the originals here: vicerpf needs them as the base for packing.
+# Moving them before Stage 4 makes every opus "left out" and leaves the game with missing
+# archives. Backup happens in Stage 5, only after a replacement has been verified.
+$archiveJobs = @($ArchiveRel)
 
 # -- Stage 4: pack archives locally into staging -------------------------------------------------
 # vicerpf writes into the staging folder. Run it in a background job so the bar can report
@@ -183,7 +233,9 @@ $packLog = Join-Path $Repo 'pack.log'
 $packJob = Start-Job -ScriptBlock {
   param($vicerpf, $exe, $game, $audio, $rpf, $log)
   & $vicerpf --exe $exe mod pack $game $audio -o $rpf *>&1 | Out-File -LiteralPath $log -Encoding UTF8
-  exit $LASTEXITCODE
+  # 'exit N' inside Start-Job leaves JobStateInfo.Reason null on PS 5.1, so a non-zero
+  # vicerpf exit was silently treated as success. Throw so Reason is populated.
+  if ($LASTEXITCODE -ne 0) { throw "vicerpf mod pack failed (exit $LASTEXITCODE)" }
 } -ArgumentList $Vicerpf, $Exe, $GameResolved, $AudioDir, $StageDir, $packLog
 
 Write-Progress-Bar 35 'packing story000.rpf'
@@ -202,10 +254,16 @@ while ($packJob.State -eq 'Running') {
 }
 Receive-Job -Job $packJob | ForEach-Object { Write-Log "vicerpf pack: $_" }
 $packExit = $packJob.ChildJobs[0].JobStateInfo.Reason
-if (Test-Path -LiteralPath $packLog) {
-  Get-Content -LiteralPath $packLog | ForEach-Object { Write-Log "vicerpf pack: $_" }
-}
 Remove-Job -Job $packJob -Force
+if (Test-Path -LiteralPath $packLog) {
+  $packLines = @(Get-Content -LiteralPath $packLog)
+  $leftOut = @($packLines | Where-Object { $_ -match 'is left out' }).Count
+  Write-Log "vicerpf pack log: $($packLines.Count) lines, $leftOut 'is left out' lines"
+  foreach ($line in ($packLines | Select-Object -First 15)) { Write-Log "vicerpf pack: $line" }
+  if ($leftOut -gt 0) {
+    throw "Nothing was replaced in the game folder: vicerpf reported $leftOut 'is left out' line(s) (see $packLog). The game folder was not touched."
+  }
+}
 if ($packExit) { throw "vicerpf mod pack failed: $($packExit.Message)" }
 Complete-Progress-Bar 'archives packed'
 Write-Log 'vicerpf mod pack completed'
@@ -215,10 +273,22 @@ Write-Progress-Bar 87 'verifying rebuilt archives'
 foreach ($rel in $archiveJobs) {
   $staged = Join-Path $StageDir $rel
   if (-not (Test-Path -LiteralPath $staged)) { throw "Rebuilt archive missing in staging: $staged" }
-  & $Vicerpf --exe $Exe verify $staged 2>&1 | ForEach-Object { Write-Log "verify $rel : $_" }
-  if ($LASTEXITCODE -ne 0) { throw "vicerpf verify failed for $rel" }
+  # Same native-stderr safeguard as Stage 2.
+  $prevEAP = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    & $Vicerpf --exe $Exe verify $staged 2>&1 | ForEach-Object { Write-Log "verify $rel : $_" }
+    $verifyExit = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $prevEAP
+  }
+  if ($verifyExit -ne 0) { throw "vicerpf verify failed for $rel (exit $verifyExit)" }
   $hash = (Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash.ToLowerInvariant()
   Write-Log "SHA256 $rel : $hash"
+  # Only now that a verified replacement exists is it safe to move the pristine original
+  # out of the game folder. If pack/verify failed above, the game folder stays untouched.
+  $gamePath = Join-Path $GameResolved $rel
+  Backup-Original $gamePath $rel | Out-Null
   $final = Join-Path $Rpf $rel
   if (Test-Path -LiteralPath $final) { Remove-Item -LiteralPath $final -Force }
   $parent = Split-Path -Parent $final
@@ -229,8 +299,17 @@ foreach ($rel in $archiveJobs) {
 if (Test-Path -LiteralPath $StageDir) { Remove-Item -LiteralPath $StageDir -Recurse -Force }
 
 # -- Stage 6: install loader and model swap -----------------------------------------------------
-Write-Progress-Bar 93 'installing loader and model swap'
-foreach ($name in @('mandy-voice.asi', 'mandy-voice.ini', 'mandy-love.asi')) {
+Write-Progress-Bar 93 'installing loader'
+# Voice only is the default; the model swap is opt-in because removing it can break saves.
+$loaderFiles = @('mandy-voice.asi', 'mandy-voice.ini')
+if ($WithModelSwap) { $loaderFiles += 'mandy-love.asi' }
+if (-not $WithModelSwap) {
+  $leftoverLove = Join-Path $Mods 'mandy-love.asi'
+  if (Test-Path -LiteralPath $leftoverLove) {
+    Write-Host 'NOTE: mandy-love.asi from a previous model-swap install is still present. This run is voice-only and leaves it in place; see README "Uninstall" for the save-safe removal steps.' -ForegroundColor Yellow
+  }
+}
+foreach ($name in $loaderFiles) {
   $src = Join-Path $ModBinDir $name
   $dst = Join-Path $Mods $name
   $srcHash = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash
@@ -265,8 +344,8 @@ if (-not $NoHardlink) {
       }
     } elseif (Test-Path -LiteralPath $gamePath) {
       # The game-path file is our own previous rebuild (pristine originals were moved to
-      # $Backup before packing), so it is superseded: replace it with a hardlink to the
-      # freshly built archive so both paths stay the same data.
+      # $Backup after verification, just before publishing), so it is superseded: replace
+      # it with a hardlink to the freshly built archive so both paths stay the same data.
       try {
         Remove-Item -LiteralPath $gamePath -Force
         New-Item -ItemType HardLink -Path $gamePath -Target $built -Force -ErrorAction Stop | Out-Null
@@ -280,12 +359,21 @@ if (-not $NoHardlink) {
   Write-Log 'NoHardlink: skipped game-folder links; loader redirect will be used.'
 }
 
-$state.installed = $true
-$state.game = $GameResolved
-$state.vodka = $VodkaResolved
-$state.archives = $archiveJobs
-$state.time = (Get-Date).ToString('o')
-$state | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $Marker -Encoding UTF8
+# Never assign new properties directly on a PSCustomObject: under Set-StrictMode
+# Latest, PS 5.1 throws "property not found" for keys that do not exist yet (first
+# install, or upgrade from v1 which has no 'mode'). Copy existing keys into an
+# ordered dictionary first, then overwrite the ones we own; unrelated keys survive.
+$outState = [ordered]@{}
+if ($state -and $state.PSObject) {
+  foreach ($prop in $state.PSObject.Properties) { $outState[$prop.Name] = $prop.Value }
+}
+$outState['installed'] = $true
+$outState['mode'] = $installMode
+$outState['game'] = $GameResolved
+$outState['vodka'] = $VodkaResolved
+$outState['archives'] = $archiveJobs
+$outState['time'] = (Get-Date).ToString('o')
+$outState | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $Marker -Encoding UTF8
 
 Complete-Progress-Bar 'install complete'
 Write-Log 'Install complete. Start the game through VODKA. See mods\mandy-voice.log for details.'
