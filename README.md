@@ -1,4 +1,4 @@
-# mandy-totalReplace — final delivery (v2.0.0, 2026-12-14)
+# mandy-totalReplace — final delivery (v2.0.1, 2026-12-22)
 
 Voice replacement mod for **GTA VI Xbox build 1.0.2.1** under **VODKA** (LARP-compatible loader).
 Lucia's dialogue lines keep their original words, timing and lip-sync; only the audio timbre is
@@ -23,8 +23,26 @@ replaced with Mandy's voice. The model swap itself is the upstream **Mandy Love*
 > ```
 >
 > `install.ps1` also automatically backs up the originals to `<game>\mandy-voice-backup\`
-> before replacing them (step 5 below), and `uninstall.ps1` restores them from there.
+> before replacing them (step 6 below), and `uninstall.ps1` restores them from there.
 > Keep at least one pristine copy outside the game folder if you can.
+
+## What is new in v2.0.1 (2026-12-22)
+
+- **Fixed a fatal install bug.** v2.0.0 moved the original archives into `<game>\mandy-voice-backup\`
+  *before* packing, so vicerpf had no base archive and reported every opus as "left out";
+  the game was left with missing archives. The originals are now backed up only **after** a
+  rebuilt archive passes `vicerpf verify`, and a "left out" result aborts before the game
+  folder is touched.
+- **Voice only by default.** `install.ps1` now installs just `mandy-voice.asi` + `mandy-voice.ini`.
+  Add `-WithModelSwap` to also install `mandy-love.asi`. The install state records the mode so
+  the uninstaller only warns about save safety when a model swap was actually installed.
+- **More robust logging and path handling.** `install.log` writes are retried, native stderr
+  warnings no longer abort PowerShell 5.1, and missing `-Game` / `-Vodka` paths are prompted
+  for instead of throwing.
+
+> **Known limitation:** cutscene dialogue still plays Lucia's original voice in game, even
+> though the cutscene stems are converted on disk — the loader cannot redirect those streams
+> at runtime. This is a technical limitation, not a missing file (issues #1/#8/#9).
 
 ## What is new in v2.0.0 (2026-12-14 final)
 
@@ -97,7 +115,7 @@ people who want to re-convert audio themselves. See `source/docs/mandy6-eval.md`
 - A clean GTA VI Xbox 1.0.2.1 game folder containing `game_scarlett_master.exe`,
   `pack\story000\story000.rpf` and `pack\story000_restofworld\story000_restofworld.rpf`.
   (`audio.rpf` is no longer touched by this version.)
-- VODKA installed next to the game folder (default: `E:\GAME\GTA6\vodka-win64`).
+- VODKA installed next to the game folder (auto-detected as `<game parent>\vodka-win64`, or pass `-Vodka`).
 - Windows PowerShell 5.1 or PowerShell 7. No administrator rights are required.
 - ~21 GB free disk space for the rebuilt archives, plus room for your own backup of the
   originals (the installer also keeps a backup in `<game>\mandy-voice-backup\`).
@@ -107,20 +125,24 @@ people who want to re-convert audio themselves. See `source/docs/mandy6-eval.md`
 > **Before running:** back up the game files this installer replaces — see the
 > **⚠️ BACK UP YOUR GAME FILES FIRST** box at the top of this README.
 
-Run from PowerShell in this folder:
+Run from PowerShell in this folder. **Pass both paths explicitly** (replace with your own):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Game "D:\Games\GTA6.Xbox.v1.0.2.1-CYBERLEEK" -Vodka "D:\Games\vodka-win64"
 ```
 
-Options:
+If you omit `-Game` / `-Vodka`, the installer looks near this repository and then **asks you for the path** — it never assumes a hard-coded drive letter.
+
+> **Default = voice only.** This installs `mandy-voice.asi` + `mandy-voice.ini` only. To also swap Lucia's model to Mandy, add `-WithModelSwap`:
+> `powershell -ExecutionPolicy Bypass -File .\install.ps1 -WithModelSwap -Game "..." -Vodka "..."`
+>
+> **Upgrading from v2.0.0 to the default voice-only package?** A leftover `mandy-love.asi` in `mods\` is left in place (the script only warns, it never deletes it, because removing it without the save-safety steps can break a save). To remove it for good, run `uninstall.ps1` first following the save-safety steps below, then reinstall.
+
+Other options:
 
 ```powershell
-# specify paths explicitly
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -Game "D:\Games\GTA6.Xbox.v1.0.2.1-CYBERLEEK" -Vodka "D:\Games\vodka-win64"
-
 # validate source and installed state without packing
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -DryRun
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Game "..." -Vodka "..." -DryRun
 ```
 
 The installer:
@@ -129,15 +151,20 @@ The installer:
    and the VODKA folder.
 2. Verifies all 48,569 `.opus` files against `checksums.sha256` before doing anything else.
 3. Validates the mod tree with `vicerpf mod check` (must report **0 errors**).
-4. Rebuilds the archives locally with `vicerpf mod pack` into `<vodka>\mods\rpf\`, showing an ASCII
-   progress bar during the operation.
-5. **Backs up original game archives to `<game>\mandy-voice-backup\` before replacing them**, and
-   links/points the game archives at the rebuilt copies (hardlink when possible, with a clear
-   warning and loader redirect fallback otherwise). Existing backups and links are reused on
-   re-run; no original data is deleted. (This is in addition to — not instead of — your own
-   backup; see the box at the top.)
-6. Installs `mandy-voice.asi`, `mandy-voice.ini` and `mandy-love.asi` into `<vodka>\mods\`.
-7. Verifies the rebuilt archives with `vicerpf verify` and prints their SHA-256 hashes.
+4. Rebuilds the archives locally with `vicerpf mod pack` into a staging folder at
+   `<vodka>\mods\rpf\mandy-voice-stage\`, showing an ASCII progress bar during the operation.
+   Nothing in the game folder is moved yet; verified archives are published into
+   `<vodka>\mods\rpf\` in step 5.
+5. If vicerpf reports any "is left out" line, the install aborts **before** the game folder
+   is touched (nothing is backed up, moved or linked). Check `pack.log` and re-run.
+6. Verifies each rebuilt archive with `vicerpf verify`, then **backs up the original game
+   archive to `<game>\mandy-voice-backup\` immediately before replacing it**, and links/points
+   the game archive at the rebuilt copy (hardlink when possible, with a clear warning and
+   loader redirect fallback otherwise). Existing backups and links are reused on re-run.
+   (This is in addition to — not instead of — your own backup; see the box at the top.)
+7. Installs `mandy-voice.asi` and `mandy-voice.ini` into `<vodka>\mods\` (voice only). With
+   `-WithModelSwap`, also installs `mandy-love.asi`.
+8. Prints the SHA-256 hash of each rebuilt archive.
 
 Re-running the installer is safe: it detects an existing install, never double-backs-up, and
 never deletes unrelated files. A log of each run is written to `install.log` next to the script.
@@ -158,8 +185,20 @@ powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
 ```
 
 It removes only files and hardlinks created by the installer, restores the original archives from
-`<game>\mandy-voice-backup\`, and deletes the installed loader/model DLLs and rebuilt `mods\rpf`
+`<game>\mandy-voice-backup\`, and deletes the installed loader DLL and rebuilt `mods\rpf`
 copies. Unrelated files are left untouched.
+
+> **If the model swap was installed** (v2.0.1 `-WithModelSwap`, or any older install — those
+> always installed `mandy-love.asi`): removing it while a save was made with the model swap
+> active can break that save (Lucia's body becomes invisible). **Before uninstalling**, in game:
+> 1. Set the Mandy Love mod to **OFF** in its in-game menu.
+> 2. Save the game.
+> 3. Load that save once.
+> 4. Play once as Lucia and once as Jason, then save and exit.
+>
+> The uninstaller asks you to confirm these steps before it removes `mandy-love.asi` and
+> `protagonist-swap.ini` / `protagonist-swap.log`. Voice-only installs skip this warning and
+> leave the model-swap files alone.
 
 ## Integrity / PortWatch verification
 
