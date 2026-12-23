@@ -235,8 +235,9 @@ Get-Content .\checksums.sha256 | ForEach-Object {
   **Darner / TrustNo1**. We did **not** write the model-swap mod; the compiled `mandy-love.asi` is
   included with attribution under its own licence. Its character/clothing tables also credit
   **KLVS and Z-ROX** and the **Modmee Character Editor** (see `source/docs/NOTICE-Z-ROX.md`).
-- **mandy-voice loader and this project's scripts**: GPL-3.0-or-later (see `LICENSE`). The hook
-  technique is adapted from Mandy Love / Darner; see `source/loader/LICENSES.md`.
+- **mandy-voice loader and the hook code adapted from Mandy Love / Darner**: GPL-3.0-or-later
+  (see `source/loader/LICENSE` and `source/loader/LICENSES.md`).
+- **This project's own scripts and tools**: MITNC-1.0 (MIT + NO CLAUDE, see `LICENSE`).
 - **vicerpf** (RPF9/AWC toolkit): https://github.com/0x000NULL/vicerpf — MIT, see
   `tools/vicerpf/LICENSE` and `THIRD_PARTY_NOTICES.md`.
 - **Applio / RVC**: https://github.com/IAHispano/Applio — used to create the converted audio;
