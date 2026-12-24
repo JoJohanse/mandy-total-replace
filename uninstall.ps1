@@ -1,4 +1,4 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
 # Uninstaller for mandy-totalReplace. Removes only files/hardlinks created by install.ps1.
 [CmdletBinding()]
 param(
@@ -106,6 +106,14 @@ $GameResolved = (Resolve-Path -LiteralPath $Game).Path
 $Rpf = Join-Path $Mods 'rpf'
 $Backup = Join-Path $GameResolved 'mandy-voice-backup'
 
+# v2.1.0+ records where the rebuilt archives live. When the game and VODKA are on different
+# drives they are kept in <game>\mandy-voice-built; older installs kept them in mods\rpf.
+$BuiltRoot = $Rpf
+$builtProp = $state.PSObject.Properties['builtRoot']
+if ($builtProp -and $builtProp.Value) { $BuiltRoot = [string]$builtProp.Value }
+$copyProp = $state.PSObject.Properties['copyMode']
+$copyMode = [bool]($copyProp -and $copyProp.Value -eq $true)
+
 function Remove-IfHardlinkTo([string]$Path, [string]$Target) {
   if (-not (Test-Path -LiteralPath $Path)) { return }
   try {
@@ -126,10 +134,20 @@ $archivesProp = $state.PSObject.Properties['archives']
 if ($archivesProp) { $archives = @($archivesProp.Value) }
 
 foreach ($rel in $archives) {
-  $built = Join-Path $Rpf $rel
+  $built = Join-Path $BuiltRoot $rel
+  $legacyBuilt = Join-Path $Rpf $rel
   $gamePath = Join-Path $GameResolved $rel
   $backupPath = Join-Path $Backup $rel
   Remove-IfHardlinkTo $gamePath $built
+  if (-not [string]::Equals($legacyBuilt, $built, [System.StringComparison]::OrdinalIgnoreCase)) {
+    Remove-IfHardlinkTo $gamePath $legacyBuilt
+  }
+  # Copy fallback (used only when a hardlink was not possible across drives): the file in
+  # the game folder is a plain copy of our rebuilt archive, with the original in $backupPath.
+  if ($copyMode -and (Test-Path -LiteralPath $gamePath) -and (Test-Path -LiteralPath $backupPath)) {
+    Remove-Item -LiteralPath $gamePath -Force
+    Write-Host "Removed copied rebuilt archive from game folder: $gamePath"
+  }
   if (Test-Path -LiteralPath $backupPath) {
     if (-not (Test-Path -LiteralPath $gamePath)) {
       $parent = Split-Path -Parent $gamePath
@@ -140,9 +158,11 @@ foreach ($rel in $archives) {
       Write-Host "Original already present, backup kept: $backupPath"
     }
   }
-  if (Test-Path -LiteralPath $built) {
-    Remove-Item -LiteralPath $built -Force
-    Write-Host "Removed built archive: $built"
+  foreach ($p in @($built, $legacyBuilt)) {
+    if (Test-Path -LiteralPath $p) {
+      Remove-Item -LiteralPath $p -Force
+      Write-Host "Removed built archive: $p"
+    }
   }
 }
 
@@ -188,8 +208,23 @@ if ($hasModelSwap) {
   if ($kept.Count -gt 0) { Write-Host ("Left in place: " + ($kept -join ', ')) }
 }
 
-# Remove now-empty rpf directories only.
-foreach ($dir in @((Join-Path $Rpf 'pack\story000'), (Join-Path $Rpf 'pack\story000_restofworld'), (Join-Path $Rpf 'pack'), $Rpf)) {
+# Leftover staging folders from an interrupted install.
+foreach ($stageDir in @((Join-Path $BuiltRoot 'mandy-voice-stage'), (Join-Path $Rpf 'mandy-voice-stage'))) {
+  if (Test-Path -LiteralPath $stageDir) {
+    Remove-Item -LiteralPath $stageDir -Recurse -Force
+    Write-Host "Removed leftover staging folder: $stageDir"
+  }
+}
+
+# Remove now-empty directories we may have created, only.
+$emptyDirs = @(
+  (Join-Path $Rpf 'pack\story000'), (Join-Path $Rpf 'pack\story000_restofworld'), (Join-Path $Rpf 'pack'), $Rpf,
+  (Join-Path $GameResolved 'mandy-voice-built\pack\story000'),
+  (Join-Path $GameResolved 'mandy-voice-built\pack\story000_restofworld'),
+  (Join-Path $GameResolved 'mandy-voice-built\pack'),
+  (Join-Path $GameResolved 'mandy-voice-built')
+)
+foreach ($dir in ($emptyDirs | Select-Object -Unique)) {
   if (Test-Path -LiteralPath $dir) {
     $remaining = @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)
     if ($remaining.Count -eq 0) { Remove-Item -LiteralPath $dir -Force; Write-Host "Removed empty directory: $dir" }
@@ -198,3 +233,7 @@ foreach ($dir in @((Join-Path $Rpf 'pack\story000'), (Join-Path $Rpf 'pack\story
 
 if (Test-Path -LiteralPath $statePath) { Remove-Item -LiteralPath $statePath -Force }
 Write-Host 'Uninstall complete. The game uses its original archives again.'
+$savesProp = $state.PSObject.Properties['savesBackup']
+if ($savesProp -and $savesProp.Value -and (Test-Path -LiteralPath $savesProp.Value)) {
+  Write-Host "Your pre-install save copy was kept: $($savesProp.Value)"
+}
